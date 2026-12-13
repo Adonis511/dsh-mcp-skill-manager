@@ -67,6 +67,7 @@ window.__ModuleLoader__.load({
       on: 'On',
       off: 'Off',
       native: 'Managed by DSH',
+      builtin: 'Built-in',
       retry: 'Retry',
       projectMode: 'Project configuration replaces the user configuration here',
       userMode: 'Using the user-level configuration',
@@ -110,6 +111,7 @@ window.__ModuleLoader__.load({
       on: '开启',
       off: '关闭',
       native: '由 DSH 管理',
+      builtin: 'DSH 内置',
       retry: '重试',
       projectMode: '项目级配置已取代用户级配置',
       userMode: '当前使用用户级配置',
@@ -207,8 +209,9 @@ window.__ModuleLoader__.load({
       const mutedColor = tone === true ? PANEL.muted : 'var(--dsw-alias-label-secondary)'
       const divider = tone === true ? PANEL.divider : 'var(--dsw-alias-border-l1)'
       const badgeBorder = tone === true ? PANEL.border : 'var(--dsw-alias-border-l1)'
-      const meta = [entry.sourceLabel]
+      const meta = [entry.source === 'custom' ? t('custom') : (SOURCE_LABELS[entry.source] ?? entry.sourceLabel)]
       if (entry.native === true) meta.push(t('native'))
+      if (entry.builtin === true) meta.push(t('builtin'))
       if (entry.level === 'project') meta.push('project')
       return h('div', {
         style: {

@@ -130,6 +130,31 @@ function nativeSkillRoots(level, projectRoot) {
   return [path.join(projectRoot, '.dsh', 'skills'), path.join(projectRoot, '.agents', 'skills')]
 }
 
+/** Bundled skill roots shipped with the standard preset, when they can be located. */
+function builtinSkillRoots() {
+  const candidates = []
+  const install = process.env.DSH_INSTALL_DIR
+  if (typeof install === 'string' && install !== '') {
+    candidates.push(path.join(install, 'node_modules', '@deepseek-ai', 'dsh-agent-preset', 'skills'))
+  }
+  const entry = process.argv[1]
+  if (typeof entry === 'string' && entry !== '') {
+    const root = path.dirname(path.dirname(path.resolve(entry)))
+    candidates.push(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-agent-preset', 'skills'))
+  }
+  const roots = []
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).isDirectory() && !roots.some((known) => samePath(known, candidate))) {
+        roots.push(path.resolve(candidate))
+      }
+    } catch {
+      // not installed here
+    }
+  }
+  return roots
+}
+
 /** Case-folded absolute path used as a state key and for comparisons. */
 function normKey(value) {
   const resolved = path.resolve(value)
@@ -167,6 +192,8 @@ const runtime = {
   state: undefined,
   mtimeMs: 0,
   writeAt: 0,
+  /** Project whose MCP servers are registered: the last Agent that took a step. */
+  activeProject: undefined,
   discovery: new Map(),
   registered: new Map(),
   registrationIds: new Map(),
@@ -217,6 +244,26 @@ function normalizeDisabled(value) {
   if (value === null || typeof value !== 'object') return bag
   for (const kind of KINDS) bag[kind] = stringList(value[kind])
   return bag
+}
+
+/** Resolve Client-supplied project paths: relative entries are inside the project. */
+function resolveProjectPaths(value, projectRoot) {
+  if (value === null || typeof value !== 'object') return value
+  const resolved = { mcp: {}, skills: {} }
+  for (const kind of KINDS) {
+    const section = value[kind]
+    for (const source of SOURCES) {
+      const list = section !== null && typeof section === 'object' ? section[source] : undefined
+      if (!Array.isArray(list)) continue
+      resolved[kind][source] = list
+        .filter((item) => typeof item === 'string' && item.trim() !== '')
+        .map((item) => {
+          const trimmed = item.trim()
+          return path.isAbsolute(trimmed) ? trimmed : path.resolve(projectRoot, trimmed)
+        })
+    }
+  }
+  return resolved
 }
 
 /** Normalize a parsed state document, tolerating hand edits. */
@@ -749,6 +796,29 @@ function discoverMcpLevel(state, projectRoot, level) {
       }
     }
   }
+  if (level === 'user') {
+    for (const root of builtinSkillRoots()) {
+      for (const skill of scanSkillRoot(root, 'dsh', 'user', [])) {
+        records.push({
+          id: `skills:dsh:${skill.name}`,
+          kind: 'skills',
+          source: 'dsh',
+          level: 'user',
+          name: skill.name,
+          description: skill.description,
+          whenToUse: skill.whenToUse,
+          file: skill.file,
+          dir: skill.dir,
+          root: skill.root,
+          native: false,
+          builtin: true,
+          modelInvocable: skill.modelInvocable,
+          userInvocable: skill.userInvocable,
+          body: skill.body,
+        })
+      }
+    }
+  }
   return records
 }
 
@@ -870,16 +940,29 @@ function anyProjectEnables(state, entry) {
   return false
 }
 
+/** Record the project whose fleet should be mounted; true when it changed. */
+function setActiveProject(projectRoot) {
+  const next = projectRoot === undefined ? undefined : normKey(projectRoot)
+  const current = runtime.activeProject === undefined ? undefined : normKey(runtime.activeProject)
+  if (next === current) return false
+  runtime.activeProject = projectRoot
+  return true
+}
+
 /** Reconcile the registered MCP fleet with the stored switches. */
 async function reconcileMcp() {
   const manager = runtime.mcpManager
   if (manager === undefined) return
   const state = readState()
+  // MCP registration is one process-wide fleet, so it follows the project of
+  // the Agent that took the most recent step: switching projects must really
+  // withdraw the other project's servers instead of hiding them per project.
+  const projectRoot = runtime.activeProject
   const discovered = discover(undefined)
   const wanted = new Map()
   for (const entry of discovered.mcp) {
     if (entry.native === true) continue
-    if (isEnabled(state, undefined, entry) || anyProjectEnables(state, entry)) {
+    if (isEnabled(state, projectRoot, entry)) {
       const registration = registrationName(entry)
       wanted.set(registration, entry)
       runtime.registrationIds.set(registration, entry.id)
@@ -1015,6 +1098,9 @@ function skillCandidates(projectRoot) {
   const discovered = discover(projectRoot)
   const candidates = []
   for (const record of discovered.skills) {
+    // Bundled preset skills live in a nearer scope than this provider, so a
+    // shadow candidate could never win. The guard below still blocks loading.
+    if (record.builtin === true) continue
     if (!isEnabled(state, projectRoot, record)) {
       candidates.push(shadowCandidate(record))
       continue
@@ -1062,12 +1148,12 @@ function projectOfAgent(ctx, agent) {
 function skillDisabledFor(ctx, agent, skillName) {
   const state = readState()
   const projectRoot = projectOfAgent(ctx, agent)
-  const discovered = discover(projectRoot)
-  for (const record of discovered.skills) {
-    if (record.name !== skillName) continue
-    if (!isEnabled(state, projectRoot, record)) return true
-  }
-  return false
+  // The disabled list is keyed by entry id, and the skill name is the id's
+  // last segment, so this covers file skills, bundled preset skills and skills
+  // that only appear through another provider.
+  return activeDisabled(state, projectRoot).skills.some(
+    (id) => id.startsWith('skills:') && id.endsWith(`:${skillName}`),
+  )
 }
 
 /** Whether an MCP server name (registration or native) is switched off here. */
@@ -1150,6 +1236,7 @@ function describeEntry(state, projectRoot, entry) {
     native: entry.native === true,
     file: entry.file ?? '',
     description: entry.description ?? '',
+    builtin: entry.builtin === true,
     transport: entry.transport,
     command: entry.command,
     url: entry.url,
@@ -1157,8 +1244,16 @@ function describeEntry(state, projectRoot, entry) {
   }
 }
 
+/** Show a path relative to the project when it lives inside it. */
+function displayPath(value, projectRoot) {
+  if (projectRoot === undefined) return value
+  const relative = path.relative(projectRoot, value)
+  if (relative === '' || relative === undefined || relative.startsWith('..') || path.isAbsolute(relative)) return value
+  return relative
+}
+
 /** Full state view for the Client, per project (or user level). */
-function describe(ctx, projectPath) {
+async function describe(ctx, projectPath) {
   const state = readState(true)
   if (refreshNativeServers()) invalidateDiscovery()
   const projectRoot = projectPath === undefined ? undefined : path.resolve(projectPath)
@@ -1167,7 +1262,34 @@ function describe(ctx, projectPath) {
   const entries = [
     ...discovered.mcp.map((entry) => describeEntry(state, projectRoot, entry)),
     ...discovered.skills.map((entry) => describeEntry(state, projectRoot, entry)),
-  ].sort((left, right) => {
+  ]
+
+  // Skills another provider (for example a preset's bundled root) contributes
+  // are not on our configured paths. List them from the live registry so the
+  // popover shows everything the session can actually load.
+  try {
+    const known = new Set(entries.filter((entry) => entry.kind === 'skills').map((entry) => entry.name))
+    const catalog = await ctx.skills.list({ cwd: projectRoot })
+    for (const skill of catalog) {
+      if (known.has(skill.name)) continue
+      known.add(skill.name)
+      const synthetic = {
+        id: `skills:dsh:${skill.name}`,
+        kind: 'skills',
+        source: 'dsh',
+        level: 'user',
+        name: skill.name,
+        description: skill.description,
+        file: skill.path ?? '',
+        builtin: true,
+      }
+      entries.push(describeEntry(state, projectRoot, synthetic))
+    }
+  } catch (error) {
+    runtime.logger.warn?.(`mcp-skill-manager: cannot list the live skill catalog: ${error.message}`)
+  }
+
+  entries.sort((left, right) => {
     if (left.kind !== right.kind) return left.kind === 'mcp' ? -1 : 1
     if (left.source !== right.source) return SOURCES.indexOf(left.source) - SOURCES.indexOf(right.source)
     return left.name.localeCompare(right.name)
@@ -1182,6 +1304,7 @@ function describe(ctx, projectPath) {
       userPaths[kind][source] = effectivePaths(state, 'user', kind, source, undefined)
       if (projectRoot !== undefined) {
         projectPaths[kind][source] = effectivePaths(state, 'project', kind, source, projectRoot)
+          .map((value) => displayPath(value, projectRoot))
       }
     }
   }
@@ -1228,6 +1351,7 @@ async function applyOperation(ctx, operation, payload) {
       const projectRoot = payload.project !== undefined
         ? resolveProjectArgument(payload.project)
         : resolveProjectArgument(payload.sessionId === undefined ? undefined : projectOfSession(ctx, payload.sessionId))
+      if (projectRoot !== undefined && setActiveProject(projectRoot)) void reconcileMcp()
       return describe(ctx, projectRoot)
     }
     case 'userPaths': {
@@ -1253,6 +1377,7 @@ async function applyOperation(ctx, operation, payload) {
     case 'projectToggle': {
       const projectRoot = resolveProjectArgument(payload.project)
       if (projectRoot === undefined) throw new Error('unknown project directory')
+      setActiveProject(projectRoot)
       const created = state.projects[normKey(projectRoot)] === undefined
       const project = ensureProject(state, projectRoot)
       if (created) {
@@ -1279,6 +1404,7 @@ async function applyOperation(ctx, operation, payload) {
     case 'projectPaths': {
       const projectRoot = resolveProjectArgument(payload.project)
       if (projectRoot === undefined) throw new Error('unknown project directory')
+      setActiveProject(projectRoot)
       const created = state.projects[normKey(projectRoot)] === undefined
       const project = ensureProject(state, projectRoot)
       if (created) {
@@ -1287,7 +1413,7 @@ async function applyOperation(ctx, operation, payload) {
           skills: [...state.user.disabled.skills],
         }
       }
-      project.paths = normalizePaths(payload.paths)
+      project.paths = normalizePaths(resolveProjectPaths(payload.paths, projectRoot))
       project.explicitPaths = true
       writeState(state)
       await reconcileMcp()
@@ -1296,6 +1422,7 @@ async function applyOperation(ctx, operation, payload) {
     case 'projectForget': {
       const projectRoot = resolveProjectArgument(payload.project)
       if (projectRoot === undefined) throw new Error('unknown project directory')
+      setActiveProject(projectRoot)
       delete state.projects[normKey(projectRoot)]
       writeState(state)
       await reconcileMcp()
@@ -1403,6 +1530,19 @@ export function apply(ctx) {
     runtime.mcpManager = scope.mcpManager
     if (refreshNativeServers()) invalidateDiscovery()
     void reconcileMcp()
+  })
+
+  // MCP registration follows the project of the Agent that is about to act, so
+  // switching the active project really withdraws the other project's servers.
+  ctx.on('agent/pre-step', (payload, next) => {
+    try {
+      const directory = ctx.workingDirectory.get(payload.agent.session)
+      const projectRoot = projectRootOf(directory)
+      if (setActiveProject(projectRoot)) void reconcileMcp()
+    } catch (error) {
+      runtime.logger.warn?.(`mcp-skill-manager: cannot resolve the active project: ${error.message}`)
+    }
+    return next()
   })
 
   ctx.logger?.info?.(`mcp-skill-manager: state file ${stateFilePath()}`)
