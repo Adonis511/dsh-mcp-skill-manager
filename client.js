@@ -11,16 +11,36 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    let createPortal
+    try {
+      createPortal = require('react-dom').createPortal
+    } catch {
+      createPortal = undefined
+    }
 
     const NS = 'dsh-mcp-skill-manager'
     const API = '/mcp-skill-manager/api'
-    const SOURCES = ['cursor', 'vscode', 'codex', 'claude', 'dsh']
+    const SOURCES = ['cursor', 'vscode', 'codex', 'claude', 'dsh', 'custom']
     const SOURCE_LABELS = {
       cursor: 'Cursor',
       vscode: 'VS Code',
       codex: 'Codex',
       claude: 'Claude Code',
       dsh: 'DSH',
+      custom: 'Custom',
+    }
+
+    // The composer popover keeps its own dark surface: wallpaper/glass themes
+    // override the alias background tokens with translucent colors that can end
+    // up lighter than the label tokens, so the panel must not depend on them.
+    const PANEL = {
+      bg: 'rgba(26, 27, 32, 0.97)',
+      text: '#f2f3f7',
+      muted: '#a9adba',
+      border: 'rgba(255, 255, 255, 0.14)',
+      divider: 'rgba(255, 255, 255, 0.08)',
+      control: 'rgba(255, 255, 255, 0.07)',
+      field: 'rgba(0, 0, 0, 0.28)',
     }
 
     const EN = {
@@ -57,6 +77,11 @@ window.__ModuleLoader__.load({
       projectPaths: 'Project paths',
       projectPathsHint: 'Stored per project; these paths replace the user-level paths for this project.',
       hidePaths: 'Hide paths',
+      custom: 'Custom',
+      configFile: 'Configuration file',
+      projectConfigPath: 'Project entry',
+      pathsSummary: 'Effective paths',
+      none: 'none',
       close: 'Close',
       refresh: 'Refresh',
       disabledCount: 'off',
@@ -95,6 +120,11 @@ window.__ModuleLoader__.load({
       projectPaths: '项目级路径',
       projectPathsHint: '按项目保存；这些路径在本项目中取代用户级路径。',
       hidePaths: '收起路径',
+      custom: '自定义',
+      configFile: '配置文件',
+      projectConfigPath: '项目配置位置',
+      pathsSummary: '生效路径',
+      none: '无',
       close: '收起',
       refresh: '刷新',
       disabledCount: '关闭',
@@ -122,8 +152,14 @@ window.__ModuleLoader__.load({
     }
 
     /** Small labelled switch that keeps the host's role/aria behaviour. */
+    function PanelPortal(props) {
+      if (createPortal === undefined || typeof document === 'undefined') return props.children
+      return createPortal(props.children, document.body)
+    }
+
+    /** Small labelled switch that keeps the host's role/aria behaviour. */
     function Switch(props) {
-      const { checked, onChange, disabled, label } = props
+      const { checked, onChange, disabled, label, tone } = props
       return h('button', {
         type: 'button',
         role: 'switch',
@@ -140,8 +176,10 @@ window.__ModuleLoader__.load({
           height: 20,
           flex: '0 0 auto',
           borderRadius: 999,
-          border: '1px solid var(--dsw-alias-border-l2)',
-          background: checked ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-bg-layer-2)',
+          border: tone === true ? `1px solid ${PANEL.border}` : '1px solid var(--dsw-alias-border-l2)',
+          background: checked
+            ? (tone === true ? '#3b9fe0' : 'var(--dsw-alias-brand-primary)')
+            : (tone === true ? 'rgba(255, 255, 255, 0.16)' : 'var(--dsw-alias-bg-layer-2)'),
           cursor: disabled === true ? 'default' : 'pointer',
           opacity: disabled === true ? 0.5 : 1,
           padding: 0,
@@ -164,7 +202,11 @@ window.__ModuleLoader__.load({
 
     /** One "name — source — file" row with a switch. */
     function EntryRow(props) {
-      const { entry, t, busy, onToggle } = props
+      const { entry, t, busy, onToggle, tone } = props
+      const textColor = tone === true ? PANEL.text : 'var(--dsw-alias-label-primary)'
+      const mutedColor = tone === true ? PANEL.muted : 'var(--dsw-alias-label-secondary)'
+      const divider = tone === true ? PANEL.divider : 'var(--dsw-alias-border-l1)'
+      const badgeBorder = tone === true ? PANEL.border : 'var(--dsw-alias-border-l1)'
       const meta = [entry.sourceLabel]
       if (entry.native === true) meta.push(t('native'))
       if (entry.level === 'project') meta.push('project')
@@ -174,7 +216,7 @@ window.__ModuleLoader__.load({
           alignItems: 'flex-start',
           gap: 10,
           padding: '8px 0',
-          borderTop: '1px solid var(--dsw-alias-border-l1)',
+          borderTop: `1px solid ${divider}`,
         },
       },
         h('div', { style: { minWidth: 0, flex: '1 1 auto' } },
@@ -183,7 +225,7 @@ window.__ModuleLoader__.load({
               display: 'flex',
               alignItems: 'center',
               gap: 8,
-              color: 'var(--dsw-alias-label-primary)',
+              color: textColor,
               fontSize: 13,
               fontWeight: 600,
             },
@@ -193,8 +235,8 @@ window.__ModuleLoader__.load({
               style: {
                 fontSize: 11,
                 fontWeight: 500,
-                color: 'var(--dsw-alias-label-secondary)',
-                border: '1px solid var(--dsw-alias-border-l1)',
+                color: mutedColor,
+                border: `1px solid ${badgeBorder}`,
                 borderRadius: 999,
                 padding: '0 7px',
                 lineHeight: '17px',
@@ -205,7 +247,7 @@ window.__ModuleLoader__.load({
           entry.description !== '' && h('div', {
             style: {
               fontSize: 12,
-              color: 'var(--dsw-alias-label-secondary)',
+              color: mutedColor,
               marginTop: 2,
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -216,7 +258,7 @@ window.__ModuleLoader__.load({
           entry.file !== '' && h('div', {
             style: {
               fontSize: 11,
-              color: 'var(--dsw-alias-label-secondary)',
+              color: mutedColor,
               marginTop: 2,
               fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
               overflow: 'hidden',
@@ -229,6 +271,7 @@ window.__ModuleLoader__.load({
         h(Switch, {
           checked: entry.enabled,
           disabled: busy,
+          tone: tone === true,
           label: `${entry.name} ${entry.enabled ? t('on') : t('off')}`,
           onChange: (next) => onToggle(entry, next),
         }),
@@ -237,35 +280,36 @@ window.__ModuleLoader__.load({
 
     /** Grouped switch list shared by both surfaces. */
     function EntryList(props) {
-      const { entries, t, busy, onToggle, emptyText } = props
+      const { entries, t, busy, onToggle, emptyText, tone } = props
+      const mutedColor = tone === true ? PANEL.muted : 'var(--dsw-alias-label-secondary)'
       if (entries.length === 0) {
-        return h('p', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, margin: '8px 0' } }, emptyText)
+        return h('p', { style: { color: mutedColor, fontSize: 12, margin: '8px 0' } }, emptyText)
       }
       const mcp = entries.filter((entry) => entry.kind === 'mcp')
       const skills = entries.filter((entry) => entry.kind === 'skills')
       return h('div', null,
         mcp.length > 0 && h('div', { style: { marginTop: 8 } },
-          h('div', { style: { fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: 'var(--dsw-alias-label-secondary)' } }, t('mcp')),
-          ...mcp.map((entry) => h(EntryRow, { key: entry.id, entry, t, busy, onToggle })),
+          h('div', { style: { fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: mutedColor } }, t('mcp')),
+          ...mcp.map((entry) => h(EntryRow, { key: entry.id, entry, t, busy, onToggle, tone })),
         ),
         skills.length > 0 && h('div', { style: { marginTop: 12 } },
-          h('div', { style: { fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: 'var(--dsw-alias-label-secondary)' } }, t('skills')),
-          ...skills.map((entry) => h(EntryRow, { key: entry.id, entry, t, busy, onToggle })),
+          h('div', { style: { fontSize: 11, fontWeight: 700, letterSpacing: 0.4, textTransform: 'uppercase', color: mutedColor } }, t('skills')),
+          ...skills.map((entry) => h(EntryRow, { key: entry.id, entry, t, busy, onToggle, tone })),
         ),
       )
     }
 
     /** Small text button. */
     function TextButton(props) {
-      const { onClick, children, disabled } = props
+      const { onClick, children, disabled, tone } = props
       return h('button', {
         type: 'button',
         onClick,
         disabled: disabled === true,
         style: {
-          border: '1px solid var(--dsw-alias-border-l2)',
-          background: 'var(--dsw-alias-bg-layer-2)',
-          color: 'var(--dsw-alias-label-primary)',
+          border: tone === true ? `1px solid ${PANEL.border}` : '1px solid var(--dsw-alias-border-l2)',
+          background: tone === true ? PANEL.control : 'var(--dsw-alias-bg-layer-2)',
+          color: tone === true ? PANEL.text : 'var(--dsw-alias-label-primary)',
           borderRadius: 8,
           padding: '4px 10px',
           fontSize: 12,
@@ -277,9 +321,9 @@ window.__ModuleLoader__.load({
 
     /** Path editor for one source and kind. */
     function PathEditor(props) {
-      const { label, value, onChange } = props
+      const { label, value, onChange, tone } = props
       return h('label', { style: { display: 'block', marginTop: 8 } },
-        h('span', { style: { display: 'block', fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginBottom: 4 } }, label),
+        h('span', { style: { display: 'block', fontSize: 12, color: tone === true ? PANEL.muted : 'var(--dsw-alias-label-secondary)', marginBottom: 4 } }, label),
         h('textarea', {
           value: value,
           spellCheck: false,
@@ -292,9 +336,9 @@ window.__ModuleLoader__.load({
             padding: '6px 8px',
             fontSize: 12,
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-            color: 'var(--dsw-alias-label-primary)',
-            background: 'var(--dsw-alias-bg-layer-2)',
-            border: '1px solid var(--dsw-alias-border-l2)',
+            color: tone === true ? PANEL.text : 'var(--dsw-alias-label-primary)',
+            background: tone === true ? PANEL.field : 'var(--dsw-alias-bg-layer-2)',
+            border: tone === true ? `1px solid ${PANEL.border}` : '1px solid var(--dsw-alias-border-l2)',
             borderRadius: 8,
           },
         }),
@@ -456,8 +500,8 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** Compact control under the message box. */
-    function ComposerDock(props) {
+    /** Composer-toolbar control and its upward popover, mirroring the host controls. */
+    function ComposerControl(props) {
       const { t, sessionId } = props
       const dataState = React.useState(null)
       const data = dataState[0]
@@ -477,6 +521,10 @@ window.__ModuleLoader__.load({
       const pathDraftState = React.useState({})
       const pathDrafts = pathDraftState[0]
       const setPathDrafts = pathDraftState[1]
+      const menuState = React.useState({ left: 12, width: 420, bottom: 12, maxHeight: 420 })
+      const menu = menuState[0]
+      const setMenu = menuState[1]
+      const triggerRef = React.useRef(null)
 
       const adopt = React.useCallback((next) => {
         setData(next)
@@ -549,111 +597,246 @@ window.__ModuleLoader__.load({
           .finally(() => setBusy(false))
       }
 
+      const openMenu = () => {
+        const element = triggerRef.current
+        const width = Math.min(460, Math.max(300, (window.innerWidth || 1024) - 24))
+        if (element === null) {
+          setMenu({ left: 12, width, bottom: 80, maxHeight: 420 })
+          setOpen(true)
+          return
+        }
+        const rect = element.getBoundingClientRect()
+        const left = Math.max(12, Math.min(rect.left, (window.innerWidth || 1024) - width - 12))
+        const bottom = Math.max(12, (window.innerHeight || 768) - rect.top + 8)
+        const maxHeight = Math.max(200, Math.min(520, rect.top - 20))
+        setMenu({ left, width, bottom, maxHeight })
+        setOpen(true)
+      }
+
+      const toggleMenu = () => {
+        if (open) setOpen(false)
+        else openMenu()
+      }
+
+      React.useEffect(() => {
+        if (!open) return undefined
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') setOpen(false)
+        }
+        const onViewportChange = () => setOpen(false)
+        const onPointerDown = (event) => {
+          const target = event.target
+          if (target === null || typeof target.closest !== 'function') return
+          if (target.closest('[role="dialog"]') !== null) return
+          if (triggerRef.current !== null && triggerRef.current.contains(target)) return
+          setOpen(false)
+        }
+        window.addEventListener('keydown', onKeyDown)
+        window.addEventListener('resize', onViewportChange)
+        document.addEventListener('pointerdown', onPointerDown, true)
+        return () => {
+          window.removeEventListener('keydown', onKeyDown)
+          window.removeEventListener('resize', onViewportChange)
+          document.removeEventListener('pointerdown', onPointerDown, true)
+        }
+      }, [open])
+
       if (data === null) {
-        return h('div', { style: { padding: '2px 14px', fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } },
-          error !== '' ? error : t('loading'))
+        return h('button', {
+          type: 'button',
+          disabled: true,
+          title: error !== '' ? error : t('loading'),
+          style: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            height: 28,
+            padding: '0 8px',
+            border: '1px solid var(--dsw-alias-border-l1)',
+            borderRadius: 8,
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-secondary)',
+            fontSize: 12,
+            cursor: 'default',
+          },
+        }, error !== '' ? t('retry') : t('loading'))
       }
 
       const counts = data.counts
-      const label = `${t('control')} · ${counts.mcp + counts.skills - counts.disabled}/${counts.mcp + counts.skills}`
-      return h('div', { style: { padding: '2px 12px 4px' } },
+      const total = counts.mcp + counts.skills
+      const label = `${t('control')} ${total - counts.disabled}/${total}`
+      const sourceLabel = (source) => (source === 'custom' ? t('custom') : (SOURCE_LABELS[source] ?? source))
+      const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }
+      const effectivePaths = (kind, source) => {
+        const bag = data.paths.project !== null ? data.paths.project : data.paths.user
+        const list = bag[kind][source]
+        return Array.isArray(list) && list.length > 0 ? list.join('  ') : t('none')
+      }
+      const pathRows = data.project === null
+        ? []
+        : SOURCES.map((source) => h('div', {
+            key: `paths-${source}`,
+            style: { ...mono, marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+            title: `${sourceLabel(source)} — MCP: ${effectivePaths('mcp', source)} | ${t('skills')}: ${effectivePaths('skills', source)}`,
+          }, `${sourceLabel(source)} · MCP: ${effectivePaths('mcp', source)} · ${t('skills')}: ${effectivePaths('skills', source)}`))
+
+      return h('span', {
+        ref: triggerRef,
+        style: { display: 'inline-flex', minWidth: 0, maxWidth: 260 },
+      },
         h('button', {
           type: 'button',
-          onClick: () => setOpen((value) => !value),
+          onClick: toggleMenu,
           'aria-expanded': open ? 'true' : 'false',
+          'aria-haspopup': 'dialog',
           title: data.project === null ? t('noProject') : data.project.path,
           style: {
             display: 'inline-flex',
             alignItems: 'center',
             gap: 6,
+            height: 28,
             maxWidth: '100%',
             border: '1px solid var(--dsw-alias-border-l1)',
             background: 'transparent',
             color: 'var(--dsw-alias-label-secondary)',
-            borderRadius: 999,
-            padding: '2px 10px',
-            fontSize: 11,
+            borderRadius: 8,
+            padding: '0 8px',
+            fontSize: 12,
             cursor: 'pointer',
           },
         },
-          h('span', {
+          h('svg', {
+            width: 16,
+            height: 16,
+            viewBox: '0 0 16 16',
+            fill: 'none',
+            'aria-hidden': true,
+            style: { flex: '0 0 auto' },
+          }, h('path', {
+            d: 'M5.5 7.5h5M6 2v2M10 2v2M4 4h8v4a4 4 0 0 1-8 0V4Z',
+            stroke: 'currentColor',
+            'stroke-width': 1.3,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+          })),
+          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label),
+          counts.disabled > 0 && h('span', {
             'aria-hidden': true,
             style: {
-              display: 'inline-block',
-              width: 6,
-              height: 6,
+              flex: '0 0 auto',
+              width: 5,
+              height: 5,
               borderRadius: 999,
-              background: counts.disabled > 0 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-success-primary)',
+              background: 'var(--dsw-alias-state-warn-primary)',
             },
           }),
-          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label),
-          h('span', { 'aria-hidden': true, style: { transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 120ms ease' } }, '▾'),
+          h('svg', {
+            width: 12,
+            height: 12,
+            viewBox: '0 0 12 12',
+            fill: 'none',
+            'aria-hidden': true,
+            style: { flex: '0 0 auto', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 120ms ease' },
+          }, h('path', {
+            d: 'M2.5 4.5 6 8l3.5-3.5',
+            stroke: 'currentColor',
+            'stroke-width': 1.4,
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+          })),
         ),
-        open && h('div', {
+        open && h(PanelPortal, null, h('div', {
+          role: 'dialog',
+          'aria-label': t('control'),
           style: {
-            marginTop: 6,
-            padding: '10px 12px 12px',
-            border: '1px solid var(--dsw-alias-border-l1)',
-            borderRadius: 10,
-            background: 'var(--dsw-alias-bg-layer-1)',
-            maxHeight: 340,
+            position: 'fixed',
+            left: menu.left,
+            bottom: menu.bottom,
+            width: menu.width,
+            maxHeight: menu.maxHeight,
+            boxSizing: 'border-box',
             overflowY: 'auto',
+            zIndex: 1100,
+            padding: '10px 12px 12px',
+            border: `1px solid ${PANEL.border}`,
+            borderRadius: 12,
+            background: PANEL.bg,
+            color: PANEL.text,
+            boxShadow: '0 18px 48px rgba(0, 0, 0, 0.45)',
+            textAlign: 'left',
           },
         },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
             h('div', { style: { flex: '1 1 200px', minWidth: 0 } },
-              h('div', { style: { fontSize: 11, fontWeight: 700, color: 'var(--dsw-alias-label-primary)' } },
+              h('div', { style: { fontSize: 12, fontWeight: 700, color: PANEL.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: data.project === null ? t('noProject') : data.project.path },
                 `${t('project')}: ${data.project === null ? t('noProject') : data.project.path}`),
-              h('div', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)', marginTop: 2 } },
+              h('div', { style: { fontSize: 11, color: PANEL.muted, marginTop: 2 } },
                 data.project !== null && data.project.hasConfig ? t('projectMode') : t('userMode')),
             ),
-            data.project !== null && data.project.hasConfig && h(TextButton, { onClick: forget, disabled: busy }, t('clearProject')),
-            h(TextButton, { onClick: () => bulk(true), disabled: busy || data.project === null }, t('enableAll')),
-            h(TextButton, { onClick: () => bulk(false), disabled: busy || data.project === null }, t('disableAll')),
-            h(TextButton, { onClick: load, disabled: busy }, t('refresh')),
+            data.project !== null && data.project.hasConfig && h(TextButton, { onClick: forget, disabled: busy, tone: true }, t('clearProject')),
+            h(TextButton, { onClick: () => bulk(true), disabled: busy || data.project === null, tone: true }, t('enableAll')),
+            h(TextButton, { onClick: () => bulk(false), disabled: busy || data.project === null, tone: true }, t('disableAll')),
+            h(TextButton, { onClick: load, disabled: busy, tone: true }, t('refresh')),
           ),
-          error !== '' && h('p', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 11, margin: '6px 0 0' } }, error),
+          h('div', {
+            style: {
+              marginTop: 8,
+              paddingTop: 8,
+              borderTop: `1px solid ${PANEL.divider}`,
+              fontSize: 11,
+              color: PANEL.muted,
+            },
+          },
+            h('div', { style: { ...mono, wordBreak: 'break-all' } }, `${t('configFile')}: ${data.statePath}`),
+            data.project !== null && h('div', { style: { ...mono, marginTop: 2, wordBreak: 'break-all' } },
+              `${t('projectConfigPath')}: projects.${data.project.path}`),
+            data.project !== null && h('div', { style: { marginTop: 6, fontWeight: 700, color: PANEL.text } }, t('pathsSummary')),
+            ...pathRows,
+          ),
+          error !== '' && h('p', { style: { color: '#ff9a9a', fontSize: 11, margin: '6px 0 0' } }, error),
           data.project !== null && h('div', { style: { marginTop: 8 } },
-            h(TextButton, { onClick: () => setShowPaths((value) => !value), disabled: busy },
+            h(TextButton, { onClick: () => setShowPaths((value) => !value), disabled: busy, tone: true },
               showPaths ? t('hidePaths') : t('projectPaths')),
             showPaths && h('div', { style: { marginTop: 6 } },
-              h('p', { style: { margin: '0 0 4px', fontSize: 11, color: 'var(--dsw-alias-label-secondary)' } }, t('projectPathsHint')),
+              h('p', { style: { margin: '0 0 4px', fontSize: 11, color: PANEL.muted } }, t('projectPathsHint')),
               ...SOURCES.map((source) => h('div', {
                 key: source,
                 style: {
                   marginTop: 8,
                   padding: '8px 10px 10px',
-                  border: '1px solid var(--dsw-alias-border-l1)',
+                  border: `1px solid ${PANEL.border}`,
                   borderRadius: 8,
                 },
               },
-                h('div', { style: { fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } }, SOURCE_LABELS[source]),
+                h('div', { style: { fontSize: 12, fontWeight: 600, color: PANEL.text } }, sourceLabel(source)),
                 h(PathEditor, {
                   label: t('mcpFiles'),
                   value: pathDrafts[`mcp:${source}`] ?? '',
                   onChange: (text) => setPathDrafts((current) => ({ ...current, [`mcp:${source}`]: text })),
+                  tone: true,
                 }),
                 h(PathEditor, {
                   label: t('skillDirs'),
                   value: pathDrafts[`skills:${source}`] ?? '',
                   onChange: (text) => setPathDrafts((current) => ({ ...current, [`skills:${source}`]: text })),
+                  tone: true,
                 }),
               )),
               h('div', { style: { marginTop: 8 } },
-                h(TextButton, { onClick: saveProjectPaths, disabled: busy }, t('savePaths')),
+                h(TextButton, { onClick: saveProjectPaths, disabled: busy, tone: true }, t('savePaths')),
               ),
             ),
           ),
           data.project === null
-            ? h('p', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } }, t('noProject'))
+            ? h('p', { style: { color: PANEL.muted, fontSize: 12 } }, t('noProject'))
             : h(EntryList, {
                 entries: data.entries,
                 t,
                 busy,
                 emptyText: t('empty'),
                 onToggle: toggle,
+                tone: true,
               }),
-        ),
+        )),
       )
     }
 
@@ -675,15 +858,15 @@ window.__ModuleLoader__.load({
           ),
         )
 
-        ctx.slots.inject('conversation.composer.dock', () =>
+        ctx.slots.inject('conversation.input.left', () =>
           ctx.slots.register(
             {
-              name: 'conversation.composer.dock',
+              name: 'conversation.input.left',
               id: 'mcp-skill-manager',
-              order: 20,
+              order: 30,
               label: () => t('control'),
             },
-            (props) => h(ComposerDock, { t, sessionId: props.sessionId }),
+            (props) => h(ComposerControl, { t, sessionId: props.sessionId }),
           ),
         )
       },

@@ -14,10 +14,12 @@ and switches them per user or per project.
 | Codex | `~/.codex/config.toml` (`[mcp_servers.*]`), `<project>/.codex/config.toml` | `~/.codex/skills`, `<project>/.codex/skills` |
 | Claude Code | `~/.claude.json`, `~/.claude/mcp.json`, `<project>/.mcp.json` | `~/.claude/skills`, `<project>/.claude/skills` |
 | DeepSeek Harness | the live `mcp` row of the running profile | `~/.dsh/skills`, `~/.agents/skills`, `<project>/.dsh/skills`, `<project>/.agents/skills` |
+| Custom | any extra `mcpServers` / `servers` JSON or Codex-style TOML file | any extra skill root |
 
 Every one of those paths is editable in **Settings → MCP & skill manager**, for the
-user level and for the current project. Missing files or directories are simply
-ignored, so a wrong default guess costs nothing. Skills are discovered as
+user level and for the current project. The **Custom** group accepts any additional
+paths, so a source the table does not list costs one line. Missing files or directories
+are simply ignored, so a wrong default guess costs nothing. Skills are discovered as
 `<root>/<name>/SKILL.md` bundles or `<root>/<name>.md` flat files, with the same
 frontmatter (`name`, `description`, `whenToUse`) that DSH itself understands.
 
@@ -25,7 +27,10 @@ frontmatter (`name`, `description`, `whenToUse`) that DSH itself understands.
 
 * **User level** (Settings) stores a disabled list for the whole machine. Everything
   found under the user paths is enabled unless you switch it off.
-* **Project level** (the control under the message box) is stored per project. As soon
+* **Project level** is the control in the composer tool row, beside the permission
+  preset. Its menu opens upward and lists the effective paths, the configuration file
+  and every skill and MCP server, so the whole project view is one panel. It stores
+  its disabled list and its own path overrides per project. As soon
   as a project has its own configuration, it replaces the user configuration for that
   project: the project's disabled list is the only one that applies. Switch one entry
   and the project configuration is created from the state you are looking at, so the

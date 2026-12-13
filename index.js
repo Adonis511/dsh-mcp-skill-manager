@@ -22,7 +22,7 @@ export const name = 'mcp-skill-manager'
 /** Services the plugin cannot work without. */
 export const inject = ['webServer', 'skills', 'tools', 'agents', 'workingDirectory']
 
-const SOURCES = ['cursor', 'vscode', 'codex', 'claude', 'dsh']
+const SOURCES = ['cursor', 'vscode', 'codex', 'claude', 'dsh', 'custom']
 const KINDS = ['mcp', 'skills']
 const STATE_VERSION = 1
 const API_PREFIX = '/mcp-skill-manager'
@@ -35,9 +35,10 @@ const SOURCE_LABELS = {
   codex: 'Codex',
   claude: 'Claude Code',
   dsh: 'DSH',
+  custom: 'Custom',
 }
 
-const SOURCE_TAGS = { cursor: 'cur', vscode: 'vsc', codex: 'cod', claude: 'cld', dsh: 'dsh' }
+const SOURCE_TAGS = { cursor: 'cur', vscode: 'vsc', codex: 'cod', claude: 'cld', dsh: 'dsh', custom: 'cus' }
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -83,6 +84,7 @@ function defaultPaths(level, projectRoot) {
         codex: [path.join(home, '.codex', 'config.toml')],
         claude: [path.join(home, '.claude.json'), path.join(home, '.claude', 'mcp.json')],
         dsh: [],
+        custom: [],
       },
       skills: {
         cursor: [path.join(home, '.cursor', 'skills')],
@@ -90,6 +92,7 @@ function defaultPaths(level, projectRoot) {
         codex: [path.join(home, '.codex', 'skills')],
         claude: [path.join(home, '.claude', 'skills')],
         dsh: [path.join(home, '.dsh', 'skills'), path.join(home, '.agents', 'skills')],
+        custom: [],
       },
     }
   }
@@ -100,6 +103,7 @@ function defaultPaths(level, projectRoot) {
       codex: project ? [path.join(project, '.codex', 'config.toml')] : [],
       claude: project ? [path.join(project, '.mcp.json')] : [],
       dsh: project ? [path.join(project, '.dsh', 'mcp.json')] : [],
+      custom: [],
     },
     skills: {
       cursor: project ? [path.join(project, '.cursor', 'skills')] : [],
@@ -111,6 +115,7 @@ function defaultPaths(level, projectRoot) {
       dsh: project
         ? [path.join(project, '.dsh', 'skills'), path.join(project, '.agents', 'skills')]
         : [],
+      custom: [],
     },
   }
 }
