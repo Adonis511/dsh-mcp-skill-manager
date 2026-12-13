@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
     // override the alias background tokens with translucent colors that can end
     // up lighter than the label tokens, so the panel must not depend on them.
     const PANEL = {
-      bg: 'rgba(26, 27, 32, 0.97)',
+      bg: '#1a1b20',
       text: '#f2f3f7',
       muted: '#a9adba',
       border: 'rgba(255, 255, 255, 0.14)',
@@ -209,9 +209,10 @@ window.__ModuleLoader__.load({
       const mutedColor = tone === true ? PANEL.muted : 'var(--dsw-alias-label-secondary)'
       const divider = tone === true ? PANEL.divider : 'var(--dsw-alias-border-l1)'
       const badgeBorder = tone === true ? PANEL.border : 'var(--dsw-alias-border-l1)'
-      const meta = [entry.source === 'custom' ? t('custom') : (SOURCE_LABELS[entry.source] ?? entry.sourceLabel)]
+      const meta = entry.builtin === true
+        ? [t('builtin')]
+        : [entry.source === 'custom' ? t('custom') : (SOURCE_LABELS[entry.source] ?? entry.sourceLabel)]
       if (entry.native === true) meta.push(t('native'))
-      if (entry.builtin === true) meta.push(t('builtin'))
       if (entry.level === 'project') meta.push('project')
       return h('div', {
         style: {
