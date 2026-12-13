@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MCP 与 Skill 管理器",
+    "description": "读取 Cursor、VS Code、Codex、Claude Code 与 DSH 已配置的 skill 和 MCP 服务，分用户级与项目级列出，并允许逐个开启或关闭。被关闭的条目模型无法加载或调用。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MCP & skill manager",
+    "description": "Finds the skills and MCP servers that Cursor, VS Code, Codex, Claude Code and DSH already configure, lists them per user and per project, and lets you switch each one on or off. A switched-off entry is impossible for the model to load or call.",
+    "detail": "docs/DETAIL.md"
+  }
+}
