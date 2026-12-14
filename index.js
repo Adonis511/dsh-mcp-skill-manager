@@ -15,6 +15,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 
 export const name = 'mcp-skill-manager'
@@ -704,6 +705,247 @@ function readSkillFile(file, skillDir, root, nameFromFile) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Symbolic links, junctions and Windows shortcuts
+// ---------------------------------------------------------------------------
+
+const LNK_HEADER_SIZE = 0x4c
+const LNK_CLSID = Buffer.from([
+  0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+])
+const LNK_FLAG_HAS_ID_LIST = 0x01
+const LNK_FLAG_HAS_LINK_INFO = 0x02
+const LNK_FLAG_HAS_NAME = 0x04
+const LNK_FLAG_HAS_RELATIVE_PATH = 0x08
+const LNK_FLAG_HAS_WORKING_DIR = 0x10
+const LNK_FLAG_HAS_ARGUMENTS = 0x20
+const LNK_FLAG_HAS_ICON_LOCATION = 0x40
+const LNK_FLAG_IS_UNICODE = 0x80
+const LNK_ENV_BLOCK_SIGNATURE = 0xa0000001
+const LNK_ENV_BLOCK_SIZE = 788
+const shortcutCache = new Map()
+
+/** Read a NUL-terminated single-byte string at an offset. */
+function readAnsiString(buffer, offset) {
+  if (offset < 0 || offset >= buffer.length) return undefined
+  const end = buffer.indexOf(0, offset)
+  return buffer.toString('latin1', offset, end < 0 ? buffer.length : end)
+}
+
+/** Read a NUL-terminated UTF-16LE string at an offset. */
+function readUnicodeString(buffer, offset) {
+  if (offset < 0 || offset + 1 >= buffer.length) return undefined
+  let end = offset
+  while (end + 1 < buffer.length && (buffer[end] !== 0 || buffer[end + 1] !== 0)) end += 2
+  return buffer.toString('utf16le', offset, end)
+}
+
+/** Append a CommonPathSuffix to a base path. */
+function joinShortcutPath(base, suffix) {
+  if (base === undefined || base === '') return suffix === undefined || suffix === '' ? undefined : suffix
+  if (suffix === undefined || suffix === '') return base
+  if (/[\\/]$/.test(base) || /^[\\/]/.test(suffix)) return base + suffix
+  return `${base}\\${suffix}`
+}
+
+/** Read one StringData field and return its value and the next offset. */
+function readLinkStringData(buffer, offset, unicode) {
+  if (offset + 2 > buffer.length) return undefined
+  const count = buffer.readUInt16LE(offset)
+  const start = offset + 2
+  const end = unicode ? start + count * 2 : start + count
+  if (end > buffer.length) return undefined
+  const value = unicode ? buffer.toString('utf16le', start, end) : buffer.toString('latin1', start, end)
+  return { value, next: end }
+}
+
+/** Extract the target from a LinkInfo structure. */
+function parseLinkInfo(buffer, start) {
+  if (start + 28 > buffer.length) return undefined
+  const size = buffer.readUInt32LE(start)
+  if (size < 28 || start + size > buffer.length) return undefined
+  const headerSize = buffer.readUInt32LE(start + 4)
+  const flags = buffer.readUInt32LE(start + 8)
+  const localBasePathOffset = buffer.readUInt32LE(start + 16)
+  const commonNetworkRelativeLinkOffset = buffer.readUInt32LE(start + 20)
+  const commonPathSuffixOffset = buffer.readUInt32LE(start + 24)
+  let localBasePathUnicodeOffset = 0
+  let commonPathSuffixUnicodeOffset = 0
+  if (headerSize >= 0x24 && start + 36 <= buffer.length) {
+    localBasePathUnicodeOffset = buffer.readUInt32LE(start + 28)
+    commonPathSuffixUnicodeOffset = buffer.readUInt32LE(start + 32)
+  }
+  if ((flags & 0x01) !== 0) {
+    let base
+    if (localBasePathUnicodeOffset !== 0) base = readUnicodeString(buffer, start + localBasePathUnicodeOffset)
+    if (base === undefined && localBasePathOffset !== 0) base = readAnsiString(buffer, start + localBasePathOffset)
+    let suffix
+    if (commonPathSuffixUnicodeOffset !== 0) suffix = readUnicodeString(buffer, start + commonPathSuffixUnicodeOffset)
+    if (suffix === undefined && commonPathSuffixOffset !== 0) suffix = readAnsiString(buffer, start + commonPathSuffixOffset)
+    const target = joinShortcutPath(base, suffix)
+    if (target !== undefined) return target
+  }
+  if ((flags & 0x02) !== 0 && commonNetworkRelativeLinkOffset !== 0) {
+    const networkStart = start + commonNetworkRelativeLinkOffset
+    if (networkStart + 20 <= buffer.length) {
+      const networkSize = buffer.readUInt32LE(networkStart)
+      const netNameOffset = buffer.readUInt32LE(networkStart + 8)
+      let netNameUnicodeOffset = 0
+      if (networkSize >= 0x1c && networkStart + 28 <= buffer.length) {
+        netNameUnicodeOffset = buffer.readUInt32LE(networkStart + 20)
+      }
+      let netName
+      if (netNameUnicodeOffset !== 0) netName = readUnicodeString(buffer, networkStart + netNameUnicodeOffset)
+      if (netName === undefined && netNameOffset !== 0) netName = readAnsiString(buffer, networkStart + netNameOffset)
+      let suffix
+      if (commonPathSuffixUnicodeOffset !== 0) suffix = readUnicodeString(buffer, start + commonPathSuffixUnicodeOffset)
+      if (suffix === undefined && commonPathSuffixOffset !== 0) suffix = readAnsiString(buffer, start + commonPathSuffixOffset)
+      const target = joinShortcutPath(netName, suffix)
+      if (target !== undefined) return target
+    }
+  }
+  return undefined
+}
+
+/** Expand %VAR% references in an environment-variable target block. */
+function expandEnvironmentPath(value) {
+  return value.replace(/%([^%]+)%/g, (match, name) => {
+    const key = Object.keys(process.env).find((candidate) => candidate.toLowerCase() === name.toLowerCase())
+    return key === undefined ? match : (process.env[key] ?? '')
+  })
+}
+
+/** First candidate path that exists on disk. */
+function firstExistingPath(candidates) {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || candidate === '') continue
+    try {
+      fs.statSync(candidate)
+      return path.resolve(candidate)
+    } catch {
+      // try the next representation
+    }
+  }
+  return candidates.find((candidate) => typeof candidate === 'string' && candidate !== '')
+}
+
+/** Parse a Windows .lnk file (MS-SHLLINK) without external tools. */
+function parseShortcutTarget(file) {
+  let buffer
+  try {
+    buffer = fs.readFileSync(file)
+  } catch {
+    return undefined
+  }
+  if (buffer.length < LNK_HEADER_SIZE || buffer.readUInt32LE(0) !== LNK_HEADER_SIZE) return undefined
+  if (!buffer.subarray(4, 20).equals(LNK_CLSID)) return undefined
+  const flags = buffer.readUInt32LE(20)
+  const unicode = (flags & LNK_FLAG_IS_UNICODE) !== 0
+  let offset = LNK_HEADER_SIZE
+  if ((flags & LNK_FLAG_HAS_ID_LIST) !== 0) {
+    if (offset + 2 > buffer.length) return undefined
+    offset += 2 + buffer.readUInt16LE(offset)
+  }
+  const candidates = []
+  if ((flags & LNK_FLAG_HAS_LINK_INFO) !== 0) {
+    if (offset + 4 > buffer.length) return undefined
+    const linkInfoSize = buffer.readUInt32LE(offset)
+    if (linkInfoSize < 4 || offset + linkInfoSize > buffer.length) return undefined
+    const linkInfoTarget = parseLinkInfo(buffer, offset)
+    if (linkInfoTarget !== undefined) candidates.push(linkInfoTarget)
+    offset += linkInfoSize
+  }
+  for (const flag of [LNK_FLAG_HAS_NAME, LNK_FLAG_HAS_RELATIVE_PATH, LNK_FLAG_HAS_WORKING_DIR, LNK_FLAG_HAS_ARGUMENTS, LNK_FLAG_HAS_ICON_LOCATION]) {
+    if ((flags & flag) === 0) continue
+    const field = readLinkStringData(buffer, offset, unicode)
+    if (field === undefined) return undefined
+    if (flag === LNK_FLAG_HAS_RELATIVE_PATH && field.value !== '') {
+      candidates.push(path.resolve(path.dirname(file), field.value))
+    }
+    offset = field.next
+  }
+  while (offset + 4 <= buffer.length) {
+    const blockSize = buffer.readUInt32LE(offset)
+    if (blockSize < 4 || offset + blockSize > buffer.length) break
+    if (offset + 8 <= buffer.length) {
+      const signature = buffer.readUInt32LE(offset + 4)
+      if (signature === LNK_ENV_BLOCK_SIGNATURE && blockSize >= LNK_ENV_BLOCK_SIZE) {
+        const raw = buffer.toString('utf16le', offset + 268, offset + 268 + 520)
+        const end = raw.indexOf('\u0000')
+        const value = end < 0 ? raw : raw.slice(0, end)
+        if (value !== '') candidates.push(expandEnvironmentPath(value))
+      }
+    }
+    offset += blockSize
+  }
+  return firstExistingPath(candidates)
+}
+
+/** Ask Windows' own shortcut API when the binary parser cannot resolve a link. */
+function resolveShortcutWithShell(file, stat) {
+  if (process.platform !== 'win32') return undefined
+  const key = normKey(file)
+  const stamp = stat === undefined ? 0 : stat.mtimeMs
+  const cached = shortcutCache.get(key)
+  if (cached !== undefined && cached.stamp === stamp) return cached.value
+  let value
+  try {
+    const script = [
+      '$ErrorActionPreference = "Stop"',
+      '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+      '$shell = New-Object -ComObject WScript.Shell',
+      '$shortcut = $shell.CreateShortcut($env:MSM_LNK_PATH)',
+      'if ($shortcut.TargetPath) { [Console]::Out.Write($shortcut.TargetPath) }',
+    ].join('; ')
+    const result = spawnSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      {
+        env: { ...process.env, MSM_LNK_PATH: file },
+        encoding: 'utf8',
+        timeout: 8000,
+        windowsHide: true,
+      },
+    )
+    const output = typeof result.stdout === 'string' ? result.stdout.trim() : ''
+    if (result.status === 0 && output !== '') {
+      try {
+        fs.statSync(output)
+        value = path.resolve(output)
+      } catch {
+        value = undefined
+      }
+    }
+  } catch {
+    value = undefined
+  }
+  shortcutCache.set(key, { stamp, value })
+  return value
+}
+
+/** Resolve a Windows .lnk shortcut to an existing target path. */
+function resolveShortcut(file) {
+  if (process.platform !== 'win32') return undefined
+  let stat
+  try {
+    stat = fs.statSync(file)
+  } catch {
+    return undefined
+  }
+  if (!stat.isFile()) return undefined
+  const parsed = parseShortcutTarget(file)
+  if (parsed !== undefined) {
+    try {
+      fs.statSync(parsed)
+      return parsed
+    } catch {
+      // fall through to the shell resolver
+    }
+  }
+  return resolveShortcutWithShell(file, stat)
+}
+
 /** Discover `<root>/<name>/SKILL.md` and `<root>/<name>.md` entries. */
 function scanSkillRoot(root, source, level, nativeRoots) {
   let entries
@@ -715,21 +957,54 @@ function scanSkillRoot(root, source, level, nativeRoots) {
   const native = nativeRoots.some((candidate) => samePath(candidate, root))
   const found = []
   for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
     const entryPath = path.join(root, entry.name)
-    if (entry.isDirectory()) {
-      if (entry.name.startsWith('.')) continue
-      const file = path.join(entryPath, 'SKILL.md')
-      const skill = readSkillFile(file, entryPath, root, entry.name)
+    const isShortcut = process.platform === 'win32' && entry.name.toLowerCase().endsWith('.lnk')
+    const baseName = isShortcut ? entry.name.slice(0, -4) : entry.name
+    if (baseName === '' || baseName.startsWith('.')) continue
+    // Symbolic links and junctions are followed by statSync; Windows .lnk
+    // shortcuts are resolved to their target before inspecting it.
+    let targetPath = entryPath
+    if (isShortcut) {
+      targetPath = resolveShortcut(entryPath)
+      if (targetPath === undefined) continue
+    }
+    let stat
+    try {
+      stat = fs.statSync(targetPath)
+    } catch {
+      continue
+    }
+    // The built-in filesystem provider follows symlinks itself, but it cannot
+    // see through .lnk shortcuts, so those must be published by this plugin.
+    const entryNative = native && !isShortcut
+    if (stat.isDirectory()) {
+      const file = path.join(targetPath, 'SKILL.md')
+      const skill = readSkillFile(file, targetPath, root, baseName)
       if (skill !== undefined) {
-        found.push({ ...skill, source, level, native })
+        found.push({ ...skill, source, level, native: entryNative })
       }
       continue
     }
-    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue
-    const name = entry.name.slice(0, -3)
-    if (name.toLowerCase() === 'skill' || name.startsWith('.')) continue
-    const skill = readSkillFile(entryPath, root, root, name)
-    if (skill !== undefined) found.push({ ...skill, source, level, native })
+    if (!stat.isFile()) continue
+    const targetBase = path.basename(targetPath)
+    if (targetBase.toLowerCase() === 'skill.md') {
+      // A shortcut may point straight at a SKILL.md file.
+      const name = baseName.toLowerCase().endsWith('.md') ? baseName.slice(0, -3) : baseName
+      if (name === '' || name.toLowerCase() === 'skill') continue
+      const skill = readSkillFile(targetPath, path.dirname(targetPath), root, name)
+      if (skill !== undefined) found.push({ ...skill, source, level, native: entryNative })
+      continue
+    }
+    const targetIsMarkdown = targetBase.toLowerCase().endsWith('.md')
+    const name = baseName.toLowerCase().endsWith('.md')
+      ? baseName.slice(0, -3)
+      : targetIsMarkdown
+        ? baseName
+        : undefined
+    if (name === undefined || name === '' || name.toLowerCase() === 'skill') continue
+    const skill = readSkillFile(targetPath, root, root, name)
+    if (skill !== undefined) found.push({ ...skill, source, level, native: entryNative })
   }
   return found
 }

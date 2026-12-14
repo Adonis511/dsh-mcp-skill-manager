@@ -21,7 +21,9 @@ user level and for the current project. The **Custom** group accepts any additio
 paths, so a source the table does not list costs one line. Missing files or directories
 are simply ignored, so a wrong default guess costs nothing. Skills are discovered as
 `<root>/<name>/SKILL.md` bundles or `<root>/<name>.md` flat files, with the same
-frontmatter (`name`, `description`, `whenToUse`) that DSH itself understands.
+frontmatter (`name`, `description`, `whenToUse`) that DSH itself understands. Symbolic
+links and directory junctions are followed on every platform, and Windows `.lnk` shortcuts
+whose target is a skill directory, a `SKILL.md`, or a `.md` file are resolved too.
 
 ## How switching works
 

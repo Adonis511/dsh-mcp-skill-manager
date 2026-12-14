@@ -20,6 +20,7 @@
 - 兼容 **Cursor / VS Code / Codex / Claude Code / DSH**，以及任意**自定义**路径。
 - MCP 支持 JSON（`mcpServers`、VS Code 的 `servers`）与 Codex 风格 TOML。
 - Skill 支持 `<目录>/<名字>/SKILL.md` 与 `<目录>/<名字>.md`，读取 frontmatter 的 `name`、`description`、`whenToUse`、`disable-model-invocation`、`user-invocable`。
+- Skill 目录或文件可以是**符号链接 / 目录联接（junction）**；Windows 下也支持 `.lnk` 快捷方式（可指向 skill 目录、`SKILL.md` 或 `.md` 文件）。Linux / macOS 的符号链接同样会被跟随。
 - **用户级开关**：设置页里逐条或批量启停。
 - **项目级开关**：发送框工具栏的菜单里逐条启停；项目配置一旦存在，就整体取代用户级配置。
 - 每个条目的**真实配置文件路径**都会显示；项目面板里项目内路径用相对路径表示。
@@ -182,7 +183,7 @@ Client 不与 Harness 内部服务直接耦合：它向 `POST /mcp-skill-manager
 - **MCP 是全局单实例**：一个进程同一时刻只挂一套项目级 MCP；另一个项目的会话在它下一次模型步骤前会切回自己的项目。
 - **项目级 MCP 切换会重启子进程**：关掉再打开，对应 MCP 会重新连接。
 - **内置 skill 无法从目录移除**：它们由预设作用域提供，关闭只保证模型无法通过 `skill` 工具加载；用户手动 `/名字` 属于显式操作，仍会注入。
-- **只做一层发现**：skill 仅识别 `<root>/<name>/SKILL.md` 与 `<root>/<name>.md`；不递归子目录。
+- **只做一层发现**：skill 仅识别 `<root>/<name>/SKILL.md` 与 `<root>/<name>.md`；不递归子目录（符号链接和 Windows 快捷方式会被解析到目标后按同样规则识别，不会继续向下递归）。
 - **Codex TOML 是子集**：只解析 MCP 必需的部分，其它 TOML 特性忽略。
 - **默认全部开启**：装好后会立即挂载现有 MCP；如果不想跑某些服务，先「全部关闭」再按需打开。
 
